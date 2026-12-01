@@ -1,0 +1,12 @@
+---
+title: "p8105_hw6_yw4854"
+author: "Yuxuan Wang"
+date: "2026-11-30"
+output: github_document
+---
+```{r setup, include=FALSE}
+library(tidyverse)
+library(p8105.datasets)
+library(modelr)
+library(broom)
+```
