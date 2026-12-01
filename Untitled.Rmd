@@ -131,3 +131,108 @@ city_or |>
   )
 ```
 The plot shows that the adjusted odds ratios vary across the 47 cities. Among these cities, 41 have odds ratios below 1, and 22 show a statistically significant difference, with lower odds of homicide resolution for male victims after adjusting for age and race. New York has the lowest adjusted odds ratio (0.262), while Albuquerque has the highest (1.77). However, Albuquerque has a wide confidence interval that includes 1. Overall, homicides involving male victims tend to have lower odds of being resolved than those involving female victims in most cities.
+
+# Problem 2
+## data preparation
+```{r}
+data("weather_df")
+weather_df
+```
+```{r}
+weather_df |>
+  summarize(
+    n_observations = n(),
+    missing_tmax = sum(is.na(tmax)),
+    missing_tmin = sum(is.na(tmin)),
+    missing_prcp = sum(is.na(prcp))
+  )
+
+weather_clean =
+  weather_df |>
+  select(tmax, tmin, prcp) |>
+  drop_na()
+
+weather_clean
+```
+## bootstrap sampling
+```{r}
+set.seed(123)
+
+bootstrap_df =
+  weather_clean |>
+  modelr::bootstrap(n = 5000) |>
+  mutate(
+    models = map(
+      strap,
+      \(df) lm(tmax ~ tmin + prcp, data = df)
+    ),
+    glance_results = map(models, broom::glance),
+    tidy_results = map(models, broom::tidy)
+  )
+bootstrap_df
+```
+
+## bootstrap estimates
+```{r}
+bootstrap_estimates =
+  bootstrap_df |>
+  mutate(
+    r_squared = map_dbl(glance_results, \(df) df$r.squared)
+  ) |>
+  select(.id, r_squared, tidy_results) |>
+  unnest(tidy_results) |>
+  filter(term %in% c("tmin", "prcp")) |>
+  select(.id, r_squared, term, estimate) |>
+  pivot_wider(names_from = term, values_from = estimate) |>
+  mutate(beta_product = tmin * prcp) |>
+  select(.id, r_squared, beta_product)
+
+bootstrap_estimates
+```
+## distribution of bootstrap estimates
+```{r}
+bootstrap_estimates |>
+  ggplot(aes(x = r_squared)) +
+  geom_density(fill = "green", color = "darkgreen", alpha = 0.5) +
+  labs(
+    title = "Bootstrap Distribution of R-squared",
+    x = "R-squared",
+    y = "Density"
+  ) +
+  theme_minimal()
+```
+The bootstrap distribution of R-squared is approximately bell-shaped with a slight left skew. Most estimates are concentrated around 0.941. The narrow distribution suggests that the R-squared estimates are relatively stable across bootstrap samples.
+
+```{r}
+bootstrap_estimates |>
+  ggplot(aes(x = beta_product)) +
+  geom_density(fill = "pink", color = "purple", alpha = 0.5) +
+  labs(
+    title = "Bootstrap Distribution of Beta Product",
+    x = expression(hat(beta)[1] * hat(beta)[2]),
+    y = "Density"
+  ) +
+  theme_minimal()
+```
+The bootstrap distribution of the product of the two regression coefficients is approximately bell-shaped with a slight left skew. Most estimates are concentrated around −0.0055. The estimates are consistently negative, suggesting that the two regression coefficients have opposite signs.
+
+## bootstrap confidence intervals
+```{r}
+bootstrap_ci =
+  bootstrap_estimates |>
+  pivot_longer(
+    cols = c(r_squared, beta_product),
+    names_to = "statistic",
+    values_to = "estimate"
+  ) |>
+  group_by(statistic) |>
+  summarize(
+    conf.low = quantile(estimate, 0.025),
+    conf.high = quantile(estimate, 0.975),
+    .groups = "drop"
+  )
+
+bootstrap_ci |>
+  knitr::kable(digits = 5)
+```
+Based on 5,000 bootstrap samples, the 95% confidence interval for R-squared is (0.93439, 0.94665), and the 95% confidence interval for the product of the regression coefficients is (−0.00821, −0.00373). The relatively high R-squared values indicate that the model explains most of the variation in maximum temperature. The confidence interval for the beta product does not include zero, suggesting a negative product of the two regression coefficients.

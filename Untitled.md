@@ -234,3 +234,206 @@ adjusted odds ratio (0.262), while Albuquerque has the highest (1.77).
 However, Albuquerque has a wide confidence interval that includes 1.
 Overall, homicides involving male victims tend to have lower odds of
 being resolved than those involving female victims in most cities.
+
+# Problem 2
+
+## data preparation
+
+``` r
+data("weather_df")
+weather_df
+```
+
+    ## # A tibble: 2,190 × 6
+    ##    name           id          date        prcp  tmax  tmin
+    ##    <chr>          <chr>       <date>     <dbl> <dbl> <dbl>
+    ##  1 CentralPark_NY USW00094728 2021-01-01   157   4.4   0.6
+    ##  2 CentralPark_NY USW00094728 2021-01-02    13  10.6   2.2
+    ##  3 CentralPark_NY USW00094728 2021-01-03    56   3.3   1.1
+    ##  4 CentralPark_NY USW00094728 2021-01-04     5   6.1   1.7
+    ##  5 CentralPark_NY USW00094728 2021-01-05     0   5.6   2.2
+    ##  6 CentralPark_NY USW00094728 2021-01-06     0   5     1.1
+    ##  7 CentralPark_NY USW00094728 2021-01-07     0   5    -1  
+    ##  8 CentralPark_NY USW00094728 2021-01-08     0   2.8  -2.7
+    ##  9 CentralPark_NY USW00094728 2021-01-09     0   2.8  -4.3
+    ## 10 CentralPark_NY USW00094728 2021-01-10     0   5    -1.6
+    ## # ℹ 2,180 more rows
+
+``` r
+weather_df |>
+  summarize(
+    n_observations = n(),
+    missing_tmax = sum(is.na(tmax)),
+    missing_tmin = sum(is.na(tmin)),
+    missing_prcp = sum(is.na(prcp))
+  )
+```
+
+    ## # A tibble: 1 × 4
+    ##   n_observations missing_tmax missing_tmin missing_prcp
+    ##            <int>        <int>        <int>        <int>
+    ## 1           2190           17           17           15
+
+``` r
+weather_clean =
+  weather_df |>
+  select(tmax, tmin, prcp) |>
+  drop_na()
+
+weather_clean
+```
+
+    ## # A tibble: 2,171 × 3
+    ##     tmax  tmin  prcp
+    ##    <dbl> <dbl> <dbl>
+    ##  1   4.4   0.6   157
+    ##  2  10.6   2.2    13
+    ##  3   3.3   1.1    56
+    ##  4   6.1   1.7     5
+    ##  5   5.6   2.2     0
+    ##  6   5     1.1     0
+    ##  7   5    -1       0
+    ##  8   2.8  -2.7     0
+    ##  9   2.8  -4.3     0
+    ## 10   5    -1.6     0
+    ## # ℹ 2,161 more rows
+
+## bootstrap sampling
+
+``` r
+set.seed(123)
+
+bootstrap_df =
+  weather_clean |>
+  modelr::bootstrap(n = 5000) |>
+  mutate(
+    models = map(
+      strap,
+      \(df) lm(tmax ~ tmin + prcp, data = df)
+    ),
+    glance_results = map(models, broom::glance),
+    tidy_results = map(models, broom::tidy)
+  )
+bootstrap_df
+```
+
+    ## # A tibble: 5,000 × 5
+    ##    strap                  .id   models glance_results    tidy_results    
+    ##    <list>                 <chr> <list> <list>            <list>          
+    ##  1 <resample [2,171 x 3]> 0001  <lm>   <tibble [1 × 12]> <tibble [3 × 5]>
+    ##  2 <resample [2,171 x 3]> 0002  <lm>   <tibble [1 × 12]> <tibble [3 × 5]>
+    ##  3 <resample [2,171 x 3]> 0003  <lm>   <tibble [1 × 12]> <tibble [3 × 5]>
+    ##  4 <resample [2,171 x 3]> 0004  <lm>   <tibble [1 × 12]> <tibble [3 × 5]>
+    ##  5 <resample [2,171 x 3]> 0005  <lm>   <tibble [1 × 12]> <tibble [3 × 5]>
+    ##  6 <resample [2,171 x 3]> 0006  <lm>   <tibble [1 × 12]> <tibble [3 × 5]>
+    ##  7 <resample [2,171 x 3]> 0007  <lm>   <tibble [1 × 12]> <tibble [3 × 5]>
+    ##  8 <resample [2,171 x 3]> 0008  <lm>   <tibble [1 × 12]> <tibble [3 × 5]>
+    ##  9 <resample [2,171 x 3]> 0009  <lm>   <tibble [1 × 12]> <tibble [3 × 5]>
+    ## 10 <resample [2,171 x 3]> 0010  <lm>   <tibble [1 × 12]> <tibble [3 × 5]>
+    ## # ℹ 4,990 more rows
+
+## bootstrap estimates
+
+``` r
+bootstrap_estimates =
+  bootstrap_df |>
+  mutate(
+    r_squared = map_dbl(glance_results, \(df) df$r.squared)
+  ) |>
+  select(.id, r_squared, tidy_results) |>
+  unnest(tidy_results) |>
+  filter(term %in% c("tmin", "prcp")) |>
+  select(.id, r_squared, term, estimate) |>
+  pivot_wider(names_from = term, values_from = estimate) |>
+  mutate(beta_product = tmin * prcp) |>
+  select(.id, r_squared, beta_product)
+
+bootstrap_estimates
+```
+
+    ## # A tibble: 5,000 × 3
+    ##    .id   r_squared beta_product
+    ##    <chr>     <dbl>        <dbl>
+    ##  1 0001      0.936     -0.00638
+    ##  2 0002      0.939     -0.00477
+    ##  3 0003      0.943     -0.00655
+    ##  4 0004      0.946     -0.00537
+    ##  5 0005      0.941     -0.00730
+    ##  6 0006      0.941     -0.00723
+    ##  7 0007      0.942     -0.00843
+    ##  8 0008      0.940     -0.00731
+    ##  9 0009      0.940     -0.00526
+    ## 10 0010      0.939     -0.00494
+    ## # ℹ 4,990 more rows
+
+## distribution of bootstrap estimates
+
+``` r
+bootstrap_estimates |>
+  ggplot(aes(x = r_squared)) +
+  geom_density(fill = "green", color = "darkgreen", alpha = 0.5) +
+  labs(
+    title = "Bootstrap Distribution of R-squared",
+    x = "R-squared",
+    y = "Density"
+  ) +
+  theme_minimal()
+```
+
+![](Untitled_files/figure-gfm/unnamed-chunk-11-1.png)<!-- --> The
+bootstrap distribution of R-squared is approximately bell-shaped with a
+slight left skew. Most estimates are concentrated around 0.941. The
+narrow distribution suggests that the R-squared estimates are relatively
+stable across bootstrap samples.
+
+``` r
+bootstrap_estimates |>
+  ggplot(aes(x = beta_product)) +
+  geom_density(fill = "pink", color = "purple", alpha = 0.5) +
+  labs(
+    title = "Bootstrap Distribution of Beta Product",
+    x = expression(hat(beta)[1] * hat(beta)[2]),
+    y = "Density"
+  ) +
+  theme_minimal()
+```
+
+![](Untitled_files/figure-gfm/unnamed-chunk-12-1.png)<!-- --> The
+bootstrap distribution of the product of the two regression coefficients
+is approximately bell-shaped with a slight left skew. Most estimates are
+concentrated around −0.0055. The estimates are consistently negative,
+suggesting that the two regression coefficients have opposite signs.
+
+## bootstrap confidence intervals
+
+``` r
+bootstrap_ci =
+  bootstrap_estimates |>
+  pivot_longer(
+    cols = c(r_squared, beta_product),
+    names_to = "statistic",
+    values_to = "estimate"
+  ) |>
+  group_by(statistic) |>
+  summarize(
+    conf.low = quantile(estimate, 0.025),
+    conf.high = quantile(estimate, 0.975),
+    .groups = "drop"
+  )
+
+bootstrap_ci |>
+  knitr::kable(digits = 5)
+```
+
+| statistic    | conf.low | conf.high |
+|:-------------|---------:|----------:|
+| beta_product | -0.00821 |  -0.00373 |
+| r_squared    |  0.93439 |   0.94665 |
+
+Based on 5,000 bootstrap samples, the 95% confidence interval for
+R-squared is (0.93439, 0.94665), and the 95% confidence interval for the
+product of the regression coefficients is (−0.00821, −0.00373). The
+relatively high R-squared values indicate that the model explains most
+of the variation in maximum temperature. The confidence interval for the
+beta product does not include zero, suggesting a negative product of the
+two regression coefficients.
