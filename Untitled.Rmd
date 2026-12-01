@@ -201,6 +201,7 @@ bootstrap_estimates |>
   ) +
   theme_minimal()
 ```
+
 The bootstrap distribution of R-squared is approximately bell-shaped with a slight left skew. Most estimates are concentrated around 0.941. The narrow distribution suggests that the R-squared estimates are relatively stable across bootstrap samples.
 
 ```{r}
@@ -214,6 +215,7 @@ bootstrap_estimates |>
   ) +
   theme_minimal()
 ```
+
 The bootstrap distribution of the product of the two regression coefficients is approximately bell-shaped with a slight left skew. Most estimates are concentrated around −0.0055. The estimates are consistently negative, suggesting that the two regression coefficients have opposite signs.
 
 ## bootstrap confidence intervals
@@ -236,3 +238,212 @@ bootstrap_ci |>
   knitr::kable(digits = 5)
 ```
 Based on 5,000 bootstrap samples, the 95% confidence interval for R-squared is (0.93439, 0.94665), and the 95% confidence interval for the product of the regression coefficients is (−0.00821, −0.00373). The relatively high R-squared values indicate that the model explains most of the variation in maximum temperature. The confidence interval for the beta product does not include zero, suggesting a negative product of the two regression coefficients.
+
+# Problem 3
+## data cleaning
+```{r}
+birthweight_df =
+  read_csv("data/birthweight.csv") |>
+  mutate(
+    babysex = factor(
+      babysex,
+      levels = c(1, 2),
+      labels = c("Male", "Female")
+    ),
+    frace = factor(
+      frace,
+      levels = c(1, 2, 3, 4, 8, 9),
+      labels = c("White", "Black", "Asian",
+                 "Puerto Rican", "Other", "Unknown")
+    ),
+    mrace = factor(
+      mrace,
+      levels = c(1, 2, 3, 4, 8),
+      labels = c("White", "Black", "Asian",
+                 "Puerto Rican", "Other")
+    ),
+    malform = factor(
+      malform,
+      levels = c(0, 1),
+      labels = c("Absent", "Present")
+    )
+  )
+birthweight_df
+```
+```{r}
+birthweight_df |>
+  summarize(
+    across(everything(), \(x) sum(is.na(x)))
+  ) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "variable",
+    values_to = "missing_count"
+  ) |>
+  knitr::kable()
+```
+
+```{r}
+birthweight_df |>
+  summarize(
+    n_observations = n(),
+    complete_observations = sum(complete.cases(birthweight_df))
+  )
+```
+The birthweight dataset contains 4,342 observations and 20 variables. Baby sex, paternal race, maternal race, and malformation status were converted into factors. After checking for missing values, all 4,342 observations were found to be complete. Therefore, no observations were removed from the dataset.
+
+## proposed regression model
+```{r}
+birthweight_model =
+  lm(
+    bwt ~ bhead + blength + babysex + gaweeks +
+      smoken + wtgain + ppbmi + momage,
+    data = birthweight_df
+  )
+
+birthweight_model |>
+  broom::tidy() |>
+  knitr::kable(digits = 3)
+```
+
+I developed a regression model based on biological knowledge and factors that may be associated with birthweight. Head circumference, birth length, and baby sex were included to account for infant characteristics. Gestational age was included because it reflects the duration of fetal development. Maternal smoking, weight gain during pregnancy, pre-pregnancy BMI, and maternal age were also included because maternal characteristics may be associated with fetal growth.
+
+```{r}
+birthweight_model |>
+  broom::glance() |>
+  select(r.squared, adj.r.squared, sigma) |>
+  knitr::kable(digits = 3)
+```
+
+The proposed regression model has an R-squared of 0.699, indicating that approximately 69.9% of the variation in birthweight is explained by the selected predictors. The adjusted R-squared is also 0.699, and the residual standard error is approximately 281.2 grams.
+
+## Residual Analysis
+```{r}
+birthweight_df |>
+  add_predictions(birthweight_model) |>
+  add_residuals(birthweight_model) |>
+  ggplot(aes(x = pred, y = resid)) +
+  geom_point(alpha = 0.3, color = "gray") +
+  geom_hline(
+    yintercept = 0,
+    linetype = "dashed",
+    color = "brown"
+  ) +
+  labs(
+    title = "Residuals vs. Fitted Values",
+    x = "Fitted Birthweight (g)",
+    y = "Residuals (g)"
+  ) +
+  theme_minimal()
+```
+
+Most residuals are centered around zero, particularly for fitted birthweights between 2,500 and 4,000 grams. However, several large positive residuals are observed at lower fitted values. The spread of the residuals is not completely constant, suggesting possible heteroscedasticity. Overall, the model provides a reasonable fit for most observations but may be less accurate for extreme birthweights.
+
+## alternative regression models
+```{r}
+main_effects_model =
+  lm(
+    bwt ~ blength + gaweeks,
+    data = birthweight_df
+  )
+
+interaction_model =
+  lm(
+    bwt ~ bhead * blength * babysex,
+    data = birthweight_df
+  )
+```
+
+## cross-validation
+```{r}
+set.seed(123)
+
+cv_df =
+  birthweight_df |>
+  crossv_mc(n = 100, test = 0.2) |>
+  mutate(
+    train = map(train, as_tibble),
+    test = map(test, as_tibble)
+  ) |>
+  mutate(
+    proposed_model = map(
+      train,
+      \(df) lm(
+        bwt ~ bhead + blength + babysex + gaweeks +
+          smoken + wtgain + ppbmi + momage,
+        data = df
+      )
+    ),
+    main_effects_model = map(
+      train,
+      \(df) lm(bwt ~ blength + gaweeks, data = df)
+    ),
+    interaction_model = map(
+      train,
+      \(df) lm(bwt ~ bhead * blength * babysex, data = df)
+    )
+  ) |>
+  mutate(
+    rmse_proposed = map2_dbl(proposed_model, test, rmse),
+    rmse_main_effects = map2_dbl(main_effects_model, test, rmse),
+    rmse_interaction = map2_dbl(interaction_model, test, rmse)
+  )
+
+cv_df
+```
+```{r}
+cv_results =
+  cv_df |>
+  select(.id, starts_with("rmse_")) |>
+  pivot_longer(
+    cols = starts_with("rmse_"),
+    names_to = "model",
+    values_to = "rmse"
+  ) |>
+  mutate(
+    model = recode(
+      model,
+      rmse_proposed = "Proposed Model",
+      rmse_main_effects = "Main Effects Model",
+      rmse_interaction = "Interaction Model"
+    )
+  )
+
+cv_results
+```
+
+## model comparison
+```{r, fig.width=8, fig.height=5}
+cv_results |>
+  ggplot(aes(x = model, y = rmse, fill = model)) +
+  geom_violin(alpha = 0.7) +
+  geom_boxplot(width = 0.1, outlier.shape = NA) +
+  scale_fill_manual(
+    values = c(
+      "Proposed Model" = "#FFD23F",
+      "Main Effects Model" = "#66B2FF",
+      "Interaction Model" = "#FF8FB1"
+    )
+  ) +
+  labs(
+    title = "Cross-validated Prediction Error by Model",
+    x = "Regression Model",
+    y = "RMSE (g)"
+  ) +
+  theme_minimal() +
+  theme(legend.position = "none")
+```
+```{r}
+cv_results |>
+  group_by(model) |>
+  summarize(
+    mean_rmse = mean(rmse),
+    median_rmse = median(rmse),
+    sd_rmse = sd(rmse),
+    .groups = "drop"
+  ) |>
+  arrange(mean_rmse) |>
+  knitr::kable(digits = 3)
+```
+
+The three regression models were compared using 100 Monte Carlo cross-validation samples, with 80% of the data used for training and 20% used for testing. The proposed model had the lowest mean RMSE (281.679 g), followed by the interaction model (288.385 g) and the main effects model (330.709 g). The proposed model also had the smallest standard deviation of RMSE, suggesting more consistent predictive performance across the random splits. Overall, the proposed model performed best among the three models in predicting birthweight.
